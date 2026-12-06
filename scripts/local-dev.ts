@@ -21,6 +21,7 @@ import { createNotificationApp } from '../services/notification/src/app.js';
 import { createSimulatorsApp, createSimulatorState, type SimulatorState } from '../services/simulators/src/app.js';
 import { createGatewayApp } from '../services/gateway/src/app.js';
 import {
+  startAllocationWorker,
   startAdmitCardWorker,
   startScanIngestWorker,
   startScoringWorker,
@@ -134,6 +135,7 @@ export async function startLocalPlatform(opts?: {
   notifSvc.outboxRelay.start();
 
   // Start workers
+  const stopAlloc = await startAllocationWorker({ db: allocationDb, broker });
   let stopAdmit = await startAdmitCardWorker({
     db: allocationDb,
     broker,
@@ -228,6 +230,7 @@ export async function startLocalPlatform(opts?: {
       allocSvc.outboxRelay.stop();
       scoringSvc.outboxRelay.stop();
       notifSvc.outboxRelay.stop();
+      await stopAlloc();
       await stopAdmit();
       await stopScan();
       await stopScoring();

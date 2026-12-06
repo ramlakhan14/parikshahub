@@ -49,8 +49,9 @@ npm test
 npm run test:scenarios
 npx tsx tests/scenario-runner.ts --scenario=3 --seed=42
 
-# 3. Run the scaled-down result lookup load test
+# 3. Run the scaled-down result lookup load test (or point at live Docker stack)
 npm run loadtest
+npx tsx tests/load-test.ts --base-url=http://localhost:3000
 ```
 
 ---

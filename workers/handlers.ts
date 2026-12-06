@@ -5,13 +5,30 @@ import {
   type ObjectStoreAdapter,
   logWithTrace,
 } from '../packages/shared/src/index.js';
-import { processAdmitCardJob } from '../services/allocation/src/app.js';
+import { processAdmitCardJob, runDeterministicAllocation } from '../services/allocation/src/app.js';
 import { ingestSheetById, scoreSheetForKeyVersion } from '../services/scanning-scoring/src/app.js';
 import {
   dispatchCandidateNotification,
   deliverDepartmentWebhook,
   runSilentDropFallbackSweep,
 } from '../services/notification/src/app.js';
+
+export async function startAllocationWorker(deps: {
+  db: DbClient;
+  broker: BrokerAdapter;
+  prefetch?: number;
+}): Promise<() => Promise<void>> {
+  return deps.broker.consumeQueue<{ resetExisting?: boolean }>(
+    'allocation_run',
+    async (job) => {
+      const res = await runDeterministicAllocation(deps.db, deps.broker, job.traceId, {
+        resetExisting: !!job.payload?.resetExisting,
+      });
+      logWithTrace('allocation-worker', job.traceId, 'Completed queued allocation run', res);
+    },
+    { prefetch: deps.prefetch ?? 1 }
+  );
+}
 
 export async function startAdmitCardWorker(deps: {
   db: DbClient;

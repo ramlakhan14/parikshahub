@@ -134,14 +134,17 @@ export async function createPaymentApp(deps: PaymentDeps): Promise<{
     const amountInr = feeWaiverEligible ? 0 : 500;
     const status = feeWaiverEligible ? 'WAIVED' : 'INITIATED';
 
+    let inserted = false;
     await db.transaction(async (tx) => {
-      await tx.query(
+      const ins = await tx.query<{ id: string }>(
         `INSERT INTO payments (id, applicant_id, purpose, reference_id, amount_inr, status, idempotency_key)
          VALUES ($1, $2, 'EXAM_FEE', 'EXAM', $3, $4, $5)
-         ON CONFLICT (applicant_id, purpose, reference_id) DO NOTHING`,
+         ON CONFLICT (applicant_id, purpose, reference_id) DO NOTHING
+         RETURNING id`,
         [paymentId, applicantId, amountInr, status, `${applicantId}:EXAM_FEE:EXAM`]
       );
-      if (feeWaiverEligible) {
+      inserted = ins.rows.length > 0;
+      if (inserted && feeWaiverEligible) {
         await writeOutboxEvent(tx, {
           eventType: 'payment.fee_paid',
           version: 1,
@@ -152,6 +155,15 @@ export async function createPaymentApp(deps: PaymentDeps): Promise<{
         });
       }
     });
+
+    if (!inserted) {
+      const winner = await db.query(
+        "SELECT * FROM payments WHERE applicant_id = $1 AND purpose = 'EXAM_FEE' AND reference_id = 'EXAM'",
+        [applicantId]
+      );
+      res.json({ payment: winner.rows[0], idempotent: true, traceId: req.traceId });
+      return;
+    }
 
     if (feeWaiverEligible) {
       await flushOutboxOnce(db, broker);

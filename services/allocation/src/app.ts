@@ -576,9 +576,18 @@ export async function createAllocationApp(deps: AllocationDeps): Promise<{
     res.json({ ok: true, traceId: req.traceId });
   });
 
-  // Trigger deterministic seat allocation (Scenario 2)
+  // Trigger deterministic seat allocation (Scenario 2; supports async=true to enqueue onto allocation_run worker queue)
   app.post('/api/allocation/run', requireAuth(['BOARD_ADMIN']), async (req, res) => {
     const resetExisting = Boolean(req.body?.resetExisting);
+    if (req.body?.async === true) {
+      const jobId = await broker.enqueueJob(
+        'allocation_run',
+        { resetExisting },
+        { priority: 5, traceId: req.traceId, idempotencyKey: `alloc:${req.traceId}` }
+      );
+      res.status(202).json({ queued: true, jobId, traceId: req.traceId });
+      return;
+    }
     const result = await runDeterministicAllocation(db, broker, req.traceId, { resetExisting });
     logWithTrace('allocation', req.traceId, 'Allocation completed', result);
     res.json({ ...result, traceId: req.traceId });

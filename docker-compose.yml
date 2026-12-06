@@ -138,6 +138,17 @@ services:
       SIMULATORS_URL: http://simulators:4006
       NOTIFICATION_SELF_URL: http://notification:4005
 
+  allocation-worker:
+    build: .
+    command: ["node", "dist/workers/allocation-worker.js"]
+    depends_on:
+      allocation: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      RUNTIME_MODE: docker
+      DATABASE_URL_ALLOCATION: postgres://pariksha:parikshapassword@postgres:5432/allocation
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+
   admit-card-worker:
     build: .
     command: ["node", "dist/workers/admit-card-worker.js"]

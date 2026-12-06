@@ -1034,14 +1034,19 @@ export async function createScanningScoringApp(deps: ScanningScoringDeps): Promi
       overrideShiftStats,
     });
 
-    // Fetch previous scores (if keyVersion > 1 or prior revision) for candidate-visible explanation!
-    const prevScoresMap = new Map<string, number>();
+    // Fetch previous scores (most recent key_version < keyVersion) for candidate-visible explanation!
+    const prevScoresMap = new Map<string, { score: number; keyVersion: number }>();
     if (keyVersion > 1) {
-      const prevRows = await db.query<{ applicant_id: string; raw_score: string | number }>(
-        'SELECT applicant_id, raw_score FROM sheet_scores WHERE key_version = $1',
-        [keyVersion - 1]
+      const prevRows = await db.query<{ applicant_id: string; raw_score: string | number; key_version: number }>(
+        `SELECT DISTINCT ON (applicant_id) applicant_id, raw_score, key_version
+         FROM sheet_scores
+         WHERE key_version < $1
+         ORDER BY applicant_id, key_version DESC`,
+        [keyVersion]
       );
-      for (const pr of prevRows.rows) prevScoresMap.set(pr.applicant_id, Number(pr.raw_score));
+      for (const pr of prevRows.rows) {
+        prevScoresMap.set(pr.applicant_id, { score: Number(pr.raw_score), keyVersion: Number(pr.key_version) });
+      }
     }
 
     await db.transaction(async (tx) => {
@@ -1067,14 +1072,16 @@ export async function createScanningScoringApp(deps: ScanningScoringDeps): Promi
         ]
       );
 
-      const enrichedResults = merit.entries.map((e) => ({
-        ...e,
-        previousRawScore: prevScoresMap.get(e.applicantId) ?? null,
-        deltaExplanation:
-          prevScoresMap.has(e.applicantId)
-            ? `Raw score changed from ${prevScoresMap.get(e.applicantId)} to ${e.rawScore} under key v${keyVersion}; normalised under norm v${nextNormVersion} (${reason})`
+      const enrichedResults = merit.entries.map((e) => {
+        const prev = prevScoresMap.get(e.applicantId);
+        return {
+          ...e,
+          previousRawScore: prev ? prev.score : null,
+          deltaExplanation: prev
+            ? `Raw score changed from ${prev.score} (key v${prev.keyVersion}) to ${e.rawScore} (key v${keyVersion}); normalised under norm v${nextNormVersion} (${reason})`
             : `Initial score under key v${keyVersion}, norm v${nextNormVersion}`,
-      }));
+        };
+      });
 
       // Emit v1 event for existing consumers AND v2 event with extra provenance fields (Scenario 17!)
       const eventPayloadV1 = {
@@ -1176,7 +1183,35 @@ export async function createScanningScoringApp(deps: ScanningScoringDeps): Promi
       db.query('SELECT * FROM merit_list ORDER BY rank ASC LIMIT 200'),
       db.query('SELECT * FROM result_revisions ORDER BY revision DESC'),
     ]);
+    if (req.user!.role === 'DEPARTMENT') {
+      const now = await getSystemTime(cache);
+      const latest = revisions.rows[0] as { published_at?: string } | undefined;
+      if (!latest || now.getTime() < new Date(latest.published_at || '').getTime()) {
+        res.status(403).json({ error: 'RESULT_NOT_LIVE_YET', traceId: req.traceId });
+        return;
+      }
+    }
     res.json({ meritList: merit.rows, revisions: revisions.rows, traceId: req.traceId });
+  });
+
+  // Invariant 10: Answer sheet image access strictly gated to owner (or BOARD_ADMIN/HUB_OPERATOR)
+  app.get('/api/scans/sheet-image/:sheetId', requireAuth(['APPLICANT', 'BOARD_ADMIN', 'HUB_OPERATOR']), async (req, res) => {
+    const sheetId = String(req.params.sheetId);
+    const rows = await db.query<{ applicant_id: string; image_key: string }>(
+      'SELECT applicant_id, image_key FROM answer_sheets WHERE id = $1',
+      [sheetId]
+    );
+    if (rows.rows.length === 0) {
+      res.status(404).json({ error: 'Sheet not found', traceId: req.traceId });
+      return;
+    }
+    if (req.user!.role === 'APPLICANT' && req.user!.applicantId !== rows.rows[0].applicant_id) {
+      res.status(403).json({ error: 'Forbidden: cannot access another candidate answer sheet', traceId: req.traceId });
+      return;
+    }
+    const buf = await storage.getObject(rows.rows[0].image_key);
+    res.setHeader('Content-Type', 'image/png');
+    res.send(buf);
   });
 
   // Candidate's raw sheet scores across key versions (for Invariant 5 & 10)

@@ -138,14 +138,16 @@ export async function createGatewayApp(deps: GatewayDeps): Promise<Express> {
 
     // Warm Redis cache for peak 20 lakh/hr result lookups (Scenario 12!)
     for (const r of p.results) {
-      await cache.setJson(`result:latest:${r.applicantId}`, {
+      const latestEntry = {
         revision: p.revision,
         publishedAtIso: p.publishedAtIso,
         reason: p.reason,
         keyVersion: p.keyVersion,
         normVersion: p.normVersion,
         ...r,
-      }, 600);
+      };
+      await cache.setJson(`result:latest:${r.applicantId}`, latestEntry, 600);
+      await cache.del(`result:revisions:${r.applicantId}`);
     }
     await cache.setJson('result:latest_revision_meta', {
       revision: p.revision,
@@ -236,13 +238,18 @@ export async function createGatewayApp(deps: GatewayDeps): Promise<Express> {
 
       const cached = await cache.getJson(`result:latest:${applicantId}`);
       if (cached) {
-        const allRevs = await db.query(
-          'SELECT cr.*, rr.reason, rr.published_at FROM candidate_results_readmodel cr JOIN result_revisions_readmodel rr ON rr.revision = cr.revision WHERE cr.applicant_id = $1 ORDER BY cr.revision DESC',
-          [applicantId]
-        );
+        let cachedRevs = await cache.getJson<unknown[]>(`result:revisions:${applicantId}`);
+        if (!cachedRevs) {
+          const allRevs = await db.query(
+            'SELECT cr.*, rr.reason, rr.published_at FROM candidate_results_readmodel cr JOIN result_revisions_readmodel rr ON rr.revision = cr.revision WHERE cr.applicant_id = $1 ORDER BY cr.revision DESC',
+            [applicantId]
+          );
+          cachedRevs = allRevs.rows;
+          await cache.setJson(`result:revisions:${applicantId}`, cachedRevs, 600);
+        }
         res.json({
           latest: cached,
-          revisions: allRevs.rows,
+          revisions: cachedRevs,
           source: 'redis-cache',
           traceId: req.traceId,
         });
@@ -305,6 +312,61 @@ export async function createGatewayApp(deps: GatewayDeps): Promise<Express> {
     }>('SELECT revision, key_version, norm_version, reason, published_at, merit_hash, schema_version_seen FROM result_revisions_readmodel ORDER BY revision DESC');
     const visible = revs.rows.filter((r) => now.getTime() >= new Date(r.published_at).getTime());
     res.json({ revisions: visible, currentTimeIso: now.toISOString(), traceId: req.traceId });
+  });
+
+  // Invariant 8: Selection verification across revisions (superseded/withdrawn selections show valid=false!)
+  app.get('/api/read/selection/verify/:applicantId/:revision', async (req, res) => {
+    const applicantId = String(req.params.applicantId);
+    const revision = Number(req.params.revision);
+    const now = await getSystemTime(cache);
+
+    const latestRes = await db.query<{
+      revision: number;
+      published_at: string;
+      reason: string;
+    }>('SELECT revision, published_at, reason FROM result_revisions_readmodel ORDER BY revision DESC LIMIT 1');
+
+    if (latestRes.rows.length === 0 || now.getTime() < new Date(latestRes.rows[0].published_at).getTime()) {
+      res.status(403).json({ valid: false, status: 'NOT_LIVE_YET', traceId: req.traceId });
+      return;
+    }
+
+    const latestRev = latestRes.rows[0];
+    const rowRes = await db.query<{
+      revision: number;
+      selected_department_id: string | null;
+      rank: number;
+    }>('SELECT revision, selected_department_id, rank FROM candidate_results_readmodel WHERE applicant_id = $1 AND revision = $2', [
+      applicantId,
+      revision,
+    ]);
+
+    if (rowRes.rows.length === 0) {
+      res.status(404).json({ valid: false, status: 'UNKNOWN', traceId: req.traceId });
+      return;
+    }
+
+    const rec = rowRes.rows[0];
+    const isCurrentRevision = Number(rec.revision) === Number(latestRev.revision);
+    const isSelected = Boolean(rec.selected_department_id);
+    const valid = isCurrentRevision && isSelected;
+    const status = !isCurrentRevision
+      ? 'INVALID_SUPERSEDED'
+      : isSelected
+        ? 'VALID'
+        : 'NOT_SELECTED';
+
+    res.json({
+      valid,
+      status,
+      applicantId,
+      checkedRevision: Number(rec.revision),
+      latestRevision: Number(latestRev.revision),
+      selectedDepartmentId: rec.selected_department_id,
+      rank: rec.rank,
+      reason: !isCurrentRevision ? `Superseded by revision #${latestRev.revision}: ${latestRev.reason}` : latestRev.reason,
+      traceId: req.traceId,
+    });
   });
 
   // Reverse proxy routes when running multi-service Docker architecture

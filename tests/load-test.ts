@@ -51,8 +51,10 @@ async function runWave(
 }
 
 async function main() {
-  const platform = await startLocalPlatform({ gatewayPort: 0, memoryOnly: true, seed: true });
-  const baseUrl = platform.baseUrl;
+  const baseUrlArg = process.argv.slice(2).find((a) => a.startsWith('--base-url='));
+  const externalBaseUrl = baseUrlArg ? baseUrlArg.split('=')[1].replace(/\/$/, '') : null;
+  const platform = externalBaseUrl ? null : await startLocalPlatform({ gatewayPort: 0, memoryOnly: true, seed: true });
+  const baseUrl = externalBaseUrl || platform!.baseUrl;
 
   try {
     const login = async (email: string) => {
@@ -96,10 +98,12 @@ async function main() {
     });
     await new Promise((r) => setTimeout(r, 200));
 
-    // Stop scoring service to prove read model independence at load!
-    await platform.services.stopScoringService();
+    if (platform) {
+      // Stop scoring service to prove read model independence at load!
+      await platform.services.stopScoringService();
+    }
 
-    console.log('\n=== ParikshaHub Scaled-Down Result Lookup Load Test (Scoring Service STOPPED) ===');
+    console.log(`\n=== ParikshaHub Scaled-Down Result Lookup Load Test (${platform ? 'Scoring Service STOPPED' : baseUrl}) ===`);
     const waves = [
       { concurrency: 25, total: 500 },
       { concurrency: 100, total: 1000 },
@@ -120,7 +124,7 @@ async function main() {
     }
     console.log('==================================================================================\n');
   } finally {
-    await platform.closeAll();
+    if (platform) await platform.closeAll();
   }
 }
 

@@ -645,7 +645,12 @@ export async function runAllScenarios(opts?: {
       const dept2Hooks = simState.data.departments.recentWebhooks.filter((w: any) => w.departmentId === 'DEPT-02' && w.revision === '2');
       assert.ok(dept2Hooks.length >= 1);
       assert.equal(dept2Hooks[0].signatureValid, true);
-      return `Revision #2 published; down DEPT-02 caught up upon recovery with valid HMAC signature`;
+
+      // Invariant 8: Old revision #1 selection must verify as INVALID_SUPERSEDED!
+      const selRev1 = await api(baseUrl, '/api/read/selection/verify/APP-DEMO01/1');
+      assert.equal(selRev1.data.valid, false);
+      assert.equal(selRev1.data.status, 'INVALID_SUPERSEDED');
+      return `Revision #2 published; down DEPT-02 caught up with valid HMAC; rev #1 selection invalidated`;
     });
 
     // Scenario 18: Merit list deleted & rebuilt identically from history

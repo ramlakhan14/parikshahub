@@ -220,6 +220,23 @@ export async function createExamIdentityApp(deps: ExamIdentityDeps): Promise<{
     res.json({ applicant: rows.rows[0], traceId: req.traceId });
   });
 
+  // Invariant 10: Applicant photo download gated strictly to owner or BOARD_ADMIN
+  app.get('/api/applicants/:applicantId/photo', requireAuth(['APPLICANT', 'BOARD_ADMIN']), async (req, res) => {
+    const applicantId = String(req.params.applicantId);
+    if (req.user!.role === 'APPLICANT' && req.user!.applicantId !== applicantId) {
+      res.status(403).json({ error: 'Forbidden: cannot view another candidate photo', traceId: req.traceId });
+      return;
+    }
+    const rows = await db.query<{ photo_key: string }>('SELECT photo_key FROM applicants WHERE id = $1', [applicantId]);
+    if (rows.rows.length === 0) {
+      res.status(404).json({ error: 'Applicant not found', traceId: req.traceId });
+      return;
+    }
+    const buf = await storage.getObject(rows.rows[0].photo_key);
+    res.setHeader('Content-Type', 'image/png');
+    res.send(buf);
+  });
+
   // Scenario 5: Photo update -> emits applicant.photo_updated (priority card regeneration!)
   app.post('/api/applicants/:applicantId/photo', requireAuth(['APPLICANT', 'BOARD_ADMIN']), async (req, res) => {
     const applicantId = String(req.params.applicantId);

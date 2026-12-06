@@ -162,9 +162,65 @@ describe('ParikshaHub Property-Based & Invariant Tests', () => {
     expect(res.droppedBonusCount).toBe(1);
   });
 
-  it('Invariant 10: Candidate cannot access another candidate profile, admit card, payments, or results', async () => {
+  it('Invariants 1, 8 & 10: Concurrent fee requests charge once; superseded selections show INVALID; no candidate sees another profile, photo, sheet, or result', async () => {
     const platform = await startLocalPlatform({ gatewayPort: 0, memoryOnly: true, seed: true });
     try {
+      // Register a fresh candidate and fire 5 concurrent exam-fee payment requests
+      const regRes = await fetch(`${platform.baseUrl}/api/applicants/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          email: 'concurrent_pay@example.com',
+          fullName: 'Concurrent Pay Test',
+          dob: '1998-02-02',
+          phone: '9800099999',
+          prefDistrict1: 'DIST-01',
+          prefDistrict2: 'DIST-02',
+          prefDistrict3: 'DIST-03',
+        }),
+      });
+      const regData = (await regRes.json()) as { applicantId: string; token: string };
+
+      await Promise.all(
+        Array.from({ length: 5 }, () =>
+          fetch(`${platform.baseUrl}/api/payments/exam-fee`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', authorization: `Bearer ${regData.token}` },
+            body: JSON.stringify({ applicantId: regData.applicantId, feeWaiverEligible: false }),
+          })
+        )
+      );
+      const payRows = await platform.dbs.payment.query(
+        "SELECT * FROM payments WHERE applicant_id = $1 AND purpose = 'EXAM_FEE'",
+        [regData.applicantId]
+      );
+      expect(payRows.rows.length).toBe(1);
+      expect(platform.simulatorState.payment.charges.size).toBe(1);
+
+      // Upload a sheet for APP-DEMO02 so we can test cross-candidate sheet-image 403
+      const hubLogin = await fetch(`${platform.baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'hub@parikshahub.gov.in', password: 'password123' }),
+      });
+      const { token: hubToken } = (await hubLogin.json()) as { token: string };
+      const sheetBuf = generateOmrSheetPng({
+        applicantId: 'APP-DEMO02',
+        shiftId: 'SHIFT-1',
+        answers: Array.from({ length: 150 }, () => 'A' as AnswerOption),
+      });
+      const upRes = await fetch(`${platform.baseUrl}/api/scans/upload-sheet`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${hubToken}` },
+        body: JSON.stringify({
+          hubId: 'HUB-01',
+          shiftId: 'SHIFT-1',
+          applicantId: 'APP-DEMO02',
+          imageBase64: sheetBuf.toString('base64'),
+        }),
+      });
+      const { sheetId } = (await upRes.json()) as { sheetId: string };
+
       const loginRes = await fetch(`${platform.baseUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -174,10 +230,12 @@ describe('ParikshaHub Property-Based & Invariant Tests', () => {
 
       const forbiddenChecks = [
         `${platform.baseUrl}/api/applicants/APP-DEMO02`,
+        `${platform.baseUrl}/api/applicants/APP-DEMO02/photo`,
         `${platform.baseUrl}/api/payments/applicant/APP-DEMO02`,
         `${platform.baseUrl}/api/admit-cards/status/APP-DEMO02`,
         `${platform.baseUrl}/api/admit-cards/download/APP-DEMO02`,
         `${platform.baseUrl}/api/read/results/APP-DEMO02`,
+        `${platform.baseUrl}/api/scans/sheet-image/${sheetId}`,
       ];
 
       for (const url of forbiddenChecks) {

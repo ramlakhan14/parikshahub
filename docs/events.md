@@ -39,6 +39,7 @@
 
 | Queue | Priority Levels | Worker | Prefetch | Retry / DLQ Policy |
 |---|---|---|---|---|
+| `allocation_run` | `5` | `allocation-worker` | 1 | 4 attempts -> `allocation_run.dlq`; deterministic `(applied_at, applicant_id)` |
 | `admit_card_generate` | `1` (bulk), `10` (photo update / centre cancel) | `admit-card-worker` | 4 | 4 attempts, exp backoff -> `admit_card_generate.dlq` |
 | `scan_ingest` | `2` | `scan-ingest-worker` | 6 | 4 attempts -> `scan_ingest.dlq`; corrupt sheets quarantined cleanly |
 | `score_sheet` | `3` | `scoring-worker` | 8 | 4 attempts -> `score_sheet.dlq`; DB `UNIQUE(sheet_id, key_version)` makes crash recovery idempotent |

@@ -143,12 +143,20 @@ export function createSimulatorsApp(state: SimulatorState = createSimulatorState
 
   // Payment Gateway Simulator
   app.post('/sim/payment/charge', async (req, res) => {
-    const { paymentId, applicantId, amountInr, callbackUrl } = req.body as {
+    const { paymentId, applicantId, amountInr, idempotencyKey, callbackUrl } = req.body as {
       paymentId: string;
       applicantId: string;
       amountInr: number;
+      idempotencyKey?: string;
       callbackUrl?: string;
     };
+    const existingCharge = Array.from(state.payment.charges.values()).find(
+      (c) => (idempotencyKey && c.applicantId === applicantId && c.amountInr === amountInr && c.paymentId === paymentId) || c.paymentId === paymentId
+    );
+    if (existingCharge) {
+      res.json({ status: existingCharge.status, gatewayTxnId: existingCharge.gatewayTxnId, idempotent: true });
+      return;
+    }
     const gatewayTxnId = `SIMGW-${randomUUID().slice(0, 8).toUpperCase()}`;
     state.payment.charges.set(paymentId, {
       paymentId,
