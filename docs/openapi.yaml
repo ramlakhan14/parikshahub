@@ -1,0 +1,295 @@
+openapi: 3.0.3
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: >
+    Fault-tolerant, event-driven public recruitment examination platform for
+    Saptagiri State Recruitment Board. Covers candidate registration, idempotent
+    payments, deterministic seat allocation, priority admit cards, resumable OMR
+    scanning, versioned answer keys & scoring, read-model result lookups,
+    notifications, and signed department webhooks.
+servers:
+  - url: http://localhost:3000
+    description: Local API Gateway & Read Model
+paths:
+  /health:
+    get:
+      summary: Gateway & broker health check
+      responses:
+        '200':
+          description: Healthy
+  /api/auth/login:
+    post:
+      summary: Authenticate user and return JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200': { description: JWT and user profile }
+        '401': { description: Invalid credentials }
+  /api/applicants/register:
+    post:
+      summary: Register applicant with 3 district preferences & accessibility needs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, fullName, dob, phone, prefDistrict1, prefDistrict2, prefDistrict3]
+              properties:
+                email: { type: string }
+                password: { type: string }
+                fullName: { type: string }
+                dob: { type: string, example: "1998-05-01" }
+                phone: { type: string }
+                prefDistrict1: { type: string }
+                prefDistrict2: { type: string }
+                prefDistrict3: { type: string }
+                requiresGroundFloor: { type: boolean }
+                requiresScribe: { type: boolean }
+                feeWaiverEligible: { type: boolean }
+      responses:
+        '201': { description: Registered }
+        '409': { description: Email already exists }
+  /api/applicants/{applicantId}:
+    get:
+      summary: Get applicant profile (candidate can only access own ID)
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Profile }
+        '403': { description: Forbidden (cross-candidate access blocked) }
+  /api/applicants/{applicantId}/photo:
+    post:
+      summary: Update candidate photo and trigger priority=10 admit card regeneration
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Photo updated }
+  /api/centres/{centreId}/cancel:
+    post:
+      summary: Cancel a centre and trigger targeted reassignment + card reissue
+      parameters:
+        - in: path
+          name: centreId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Centre cancelled }
+  /api/system/clock:
+    get:
+      summary: Get current system/simulated clock timestamp
+      responses:
+        '200': { description: ISO timestamp }
+    post:
+      summary: Set or clear simulated system clock (BOARD_ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nowIso: { type: string, nullable: true }
+      responses:
+        '200': { description: Clock updated }
+  /api/payments/exam-fee:
+    post:
+      summary: Pay ₹500 exam fee (or ₹0 waiver) idempotently (Invariant 1)
+      responses:
+        '201': { description: Initiated or Settled }
+        '200': { description: Already settled idempotently }
+  /api/payments/objection-fee:
+    post:
+      summary: Pay ₹100 objection fee per question
+      responses:
+        '201': { description: Paid }
+  /api/payments/callback:
+    post:
+      summary: Payment gateway asynchronous callback (idempotent, handles duplicates & delays)
+      responses:
+        '200': { description: Callback processed }
+  /api/allocation/run:
+    post:
+      summary: Run deterministic seat allocation (Invariants 2 & 3)
+      responses:
+        '200': { description: Allocation summary }
+  /api/admit-cards/generate-bulk:
+    post:
+      summary: Enqueue bulk admit card generation jobs (priority=1)
+      responses:
+        '200': { description: Jobs enqueued }
+  /api/admit-cards/status/{applicantId}:
+    get:
+      summary: Get live admit card generation status & seat allocation
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Card & job status }
+  /api/admit-cards/download/{applicantId}:
+    get:
+      summary: Download valid admit card PDF with QR code
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: application/pdf }
+  /api/admit-cards/verify/{cardToken}:
+    get:
+      summary: Verify admit card QR token (returns INVALID if superseded or cancelled)
+      parameters:
+        - in: path
+          name: cardToken
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Verification status }
+  /api/read/qr/{cardToken}:
+    get:
+      summary: Read-model QR verification (survives allocation service downtime)
+      parameters:
+        - in: path
+          name: cardToken
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Verification status }
+  /api/scans/upload-sessions:
+    post:
+      summary: Start or resume a chunked OMR sheet batch upload
+      responses:
+        '201': { description: Session opened }
+        '200': { description: Existing session resumed }
+  /api/scans/upload-sessions/{sessionId}/chunk/{chunkIndex}:
+    put:
+      summary: Upload chunk bytes for a resumable session
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: { type: string }
+        - in: path
+          name: chunkIndex
+          required: true
+          schema: { type: integer }
+      responses:
+        '200': { description: Chunk stored }
+  /api/scans/upload-sessions/{sessionId}/commit:
+    post:
+      summary: Assemble chunks, deduplicate sheets, and enqueue scan_ingest jobs
+      parameters:
+        - in: path
+          name: sessionId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Batch committed }
+  /api/scans/review-queue:
+    get:
+      summary: List sheets needing human review, corrupt images, and absent anomalies
+      responses:
+        '200': { description: Review queue }
+  /api/scans/{sheetId}/manual-resolve:
+    post:
+      summary: Manually approve OMR answers or mark corrupt sheet void
+      parameters:
+        - in: path
+          name: sheetId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Sheet resolved }
+  /api/attendance/batch:
+    post:
+      summary: Upload attendance records (handles late/out-of-order ABSENT flags)
+      responses:
+        '200': { description: Attendance recorded }
+  /api/keys:
+    post:
+      summary: Publish versioned answer key (PROVISIONAL or REVISED)
+      responses:
+        '201': { description: Key saved }
+  /api/objections:
+    post:
+      summary: Submit paid answer key objection
+      responses:
+        '201': { description: Objection created }
+  /api/objections/{objectionId}/resolve:
+    post:
+      summary: Uphold or reject objection (UPHELD triggers single ₹100 refund)
+      parameters:
+        - in: path
+          name: objectionId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Resolved }
+  /api/scoring/run:
+    post:
+      summary: Enqueue scoring/re-scoring jobs for a keyVersion
+      responses:
+        '200': { description: Scoring run queued }
+  /api/results/publish:
+    post:
+      summary: Publish or republish numbered result revision (enforces Invariant 6 gate)
+      responses:
+        '200': { description: Revision published }
+        '409': { description: Blocked by unreviewed/unscored sheets }
+  /api/merit/rebuild:
+    post:
+      summary: Delete merit_list projection and rebuild deterministically from history
+      responses:
+        '200': { description: Rebuild verification with SHA-256 hash comparison }
+  /api/read/results/{applicantId}:
+    get:
+      summary: Candidate result lookup from read model + Redis (enforces Clock gate & privacy)
+      parameters:
+        - in: path
+          name: applicantId
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Score, rank, department, provenance & diff explanation }
+        '403': { description: Not live yet or forbidden }
+  /sim/departments/{departmentId}/webhook:
+    post:
+      summary: Department webhook receiver contract (HMAC-SHA256 verified)
+      parameters:
+        - in: path
+          name: departmentId
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-ParikshaHub-Signature
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-ParikshaHub-Revision
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-ParikshaHub-Event-Id
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Webhook verified & accepted }
+        '503': { description: Department endpoint temporarily down }

@@ -1,0 +1,252 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pariksha
+      POSTGRES_PASSWORD: parikshapassword
+      POSTGRES_DB: postgres
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./scripts/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pariksha"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  simulators:
+    build: .
+    command: ["node", "dist/services/simulators/src/server.js"]
+    environment:
+      PORT: 4006
+      WEBHOOK_HMAC_SECRET: parikshahub-webhook-hmac-secret
+
+  exam-identity:
+    build: .
+    command: ["node", "dist/services/exam-identity/src/server.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      PORT: 4001
+      RUNTIME_MODE: docker
+      DATABASE_URL_EXAM_IDENTITY: postgres://pariksha:parikshapassword@postgres:5432/exam_identity
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: parikshahub
+
+  payment:
+    build: .
+    command: ["node", "dist/services/payment/src/server.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      PORT: 4002
+      RUNTIME_MODE: docker
+      DATABASE_URL_PAYMENT: postgres://pariksha:parikshapassword@postgres:5432/payment
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      SIMULATORS_URL: http://simulators:4006
+      PAYMENT_SELF_URL: http://payment:4002
+
+  allocation:
+    build: .
+    command: ["node", "dist/services/allocation/src/server.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      PORT: 4003
+      RUNTIME_MODE: docker
+      DATABASE_URL_ALLOCATION: postgres://pariksha:parikshapassword@postgres:5432/allocation
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: parikshahub
+      PUBLIC_API_URL: http://localhost:3000
+
+  scanning-scoring:
+    build: .
+    command: ["node", "dist/services/scanning-scoring/src/server.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      PORT: 4004
+      RUNTIME_MODE: docker
+      DATABASE_URL_SCANNING_SCORING: postgres://pariksha:parikshapassword@postgres:5432/scanning_scoring
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: parikshahub
+
+  notification:
+    build: .
+    command: ["node", "dist/services/notification/src/server.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      PORT: 4005
+      RUNTIME_MODE: docker
+      DATABASE_URL_NOTIFICATION: postgres://pariksha:parikshapassword@postgres:5432/notification
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      SIMULATORS_URL: http://simulators:4006
+      NOTIFICATION_SELF_URL: http://notification:4005
+
+  admit-card-worker:
+    build: .
+    command: ["node", "dist/workers/admit-card-worker.js"]
+    depends_on:
+      allocation: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      RUNTIME_MODE: docker
+      DATABASE_URL_ALLOCATION: postgres://pariksha:parikshapassword@postgres:5432/allocation
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: parikshahub
+      PUBLIC_API_URL: http://localhost:3000
+
+  scan-ingest-worker:
+    build: .
+    command: ["node", "dist/workers/scan-ingest-worker.js"]
+    depends_on:
+      scanning-scoring: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      RUNTIME_MODE: docker
+      DATABASE_URL_SCANNING_SCORING: postgres://pariksha:parikshapassword@postgres:5432/scanning_scoring
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: parikshahub
+
+  scoring-worker:
+    build: .
+    command: ["node", "dist/workers/scoring-worker.js"]
+    depends_on:
+      scanning-scoring: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      RUNTIME_MODE: docker
+      DATABASE_URL_SCANNING_SCORING: postgres://pariksha:parikshapassword@postgres:5432/scanning_scoring
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+
+  notification-worker:
+    build: .
+    command: ["node", "dist/workers/notification-worker.js"]
+    depends_on:
+      notification: { condition: service_started }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      RUNTIME_MODE: docker
+      DATABASE_URL_NOTIFICATION: postgres://pariksha:parikshapassword@postgres:5432/notification
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      SIMULATORS_URL: http://simulators:4006
+      NOTIFICATION_SELF_URL: http://notification:4005
+
+  gateway:
+    build: .
+    command: ["node", "dist/services/gateway/src/server.js"]
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    environment:
+      PORT: 3000
+      RUNTIME_MODE: docker
+      DATABASE_URL_READMODEL: postgres://pariksha:parikshapassword@postgres:5432/readmodel
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672
+      EXAM_IDENTITY_URL: http://exam-identity:4001
+      PAYMENT_URL: http://payment:4002
+      ALLOCATION_URL: http://allocation:4003
+      SCANNING_SCORING_URL: http://scanning-scoring:4004
+      NOTIFICATION_URL: http://notification:4005
+      SIMULATORS_URL: http://simulators:4006
+      PUBLIC_API_URL: http://localhost:3000
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - gateway
+
+  seeder:
+    build: .
+    command: ["node", "dist/scripts/docker-seed.js"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      minio: { condition: service_started }
+    environment:
+      RUNTIME_MODE: docker
+      DATABASE_URL_EXAM_IDENTITY: postgres://pariksha:parikshapassword@postgres:5432/exam_identity
+      DATABASE_URL_PAYMENT: postgres://pariksha:parikshapassword@postgres:5432/payment
+      DATABASE_URL_ALLOCATION: postgres://pariksha:parikshapassword@postgres:5432/allocation
+      DATABASE_URL_SCANNING_SCORING: postgres://pariksha:parikshapassword@postgres:5432/scanning_scoring
+      DATABASE_URL_NOTIFICATION: postgres://pariksha:parikshapassword@postgres:5432/notification
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
+      S3_BUCKET: parikshahub
+      SIMULATORS_URL: http://simulators:4006
+    restart: "no"
+
+volumes:
+  pg_data:
+  minio_data:
