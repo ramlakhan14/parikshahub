@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: parikshahub
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm --prefix frontend ci --include=dev && npm run build
+    startCommand: NO_VITE=1 RUNTIME_MODE=local node dist/scripts/local-dev.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RUNTIME_MODE
+        value: local
+      - key: NO_VITE
+        value: "1"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: WEBHOOK_HMAC_SECRET
+        generateValue: true

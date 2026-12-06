@@ -46,9 +46,10 @@ Because `scripts/local-dev.ts` serves the built React Vite app (`frontend/dist`)
 1. Go to https://dashboard.render.com -> **New +** -> **Web Service** -> Connect **`ramlakhan14/parikshahub`**.
 2. Settings:
    - **Runtime**: `Node`
-   - **Build Command**: `npm install && npm --prefix frontend install && npm run build`
-   - **Start Command**: `NO_VITE=1 RUNTIME_MODE=local npx tsx scripts/local-dev.ts`
-   - **Environment Variables**: `NODE_ENV=production`, `JWT_SECRET=<random-long-string>`
+   - **Build Command**: `npm ci --include=dev && npm --prefix frontend ci --include=dev && npm run build`
+   - **Start Command**: `NO_VITE=1 RUNTIME_MODE=local node dist/scripts/local-dev.js`
+   - **Environment Variables**: `NODE_ENV=production`, `RUNTIME_MODE=local`, `NO_VITE=1`, `JWT_SECRET=<random-long-string>`
+   *(Or deploy directly using the included `render.yaml` Blueprint in the repo!)*
 3. Copy your live URL (e.g. `https://parikshahub.onrender.com`).
 4. Update `README.md` with your live URL and video link, commit, and `git push` **before 11:59 PM IST**.
 
