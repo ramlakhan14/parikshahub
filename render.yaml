@@ -1,10 +1,9 @@
 services:
   - type: web
     name: parikshahub
-    runtime: node
+    runtime: docker
     plan: free
-    buildCommand: npm ci --include=dev && npm --prefix frontend ci --include=dev && npm run build
-    startCommand: NO_VITE=1 RUNTIME_MODE=local node dist/scripts/local-dev.js
+    healthCheckPath: /health
     envVars:
       - key: NODE_ENV
         value: production

@@ -97,7 +97,7 @@ export async function startLocalPlatform(opts?: {
       broker,
       cache,
       storage,
-      verifyBaseUrl: `http://127.0.0.1:${gatewayPort}`,
+      verifyBaseUrl: process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL || `http://127.0.0.1:${gatewayPort}`,
     }),
     createNotificationApp({ db: notificationDb, broker, cache, simulatorsUrl }),
   ]);
@@ -174,6 +174,8 @@ export async function startLocalPlatform(opts?: {
       }
       res.sendFile(join(frontendDist, 'index.html'));
     });
+  } else {
+    console.warn(`[gateway] frontend/dist not found at ${frontendDist}; serving API-only mode`);
   }
 
   const gatewayServer = gatewayApp.listen(gatewayPort);
@@ -275,7 +277,11 @@ if (isDirect) {
     console.log(`==================================================\n`);
 
     let viteProc: ChildProcess | null = null;
-    if (process.env.NO_VITE !== '1' && existsSync(join(process.cwd(), 'frontend', 'package.json'))) {
+    if (
+      process.env.NO_VITE !== '1' &&
+      process.env.NODE_ENV !== 'production' &&
+      existsSync(join(process.cwd(), 'frontend', 'package.json'))
+    ) {
       viteProc = spawn('npm', ['--prefix', 'frontend', 'run', 'dev', '--', '--host', '0.0.0.0'], {
         stdio: 'inherit',
         shell: true,

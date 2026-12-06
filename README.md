@@ -72,7 +72,7 @@ All demo accounts use password **`password123`** (also available as one-click lo
 
 ## Links
 - **GitHub Repository**: `https://github.com/ramlakhan14/parikshahub`
-- **Live Deployment URL**: `<ADD_YOUR_DEPLOYED_URL_BEFORE_FINAL_PUSH>`
+- **Live Deployment URL**: `https://parikshahub-1urc.onrender.com`
 - **Walkthrough Video (≤ 3 min)**: `<ADD_YOUR_LOOM_OR_DRIVE_LINK_BEFORE_FINAL_PUSH>`
 
 ---
