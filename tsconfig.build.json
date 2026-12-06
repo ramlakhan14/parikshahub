@@ -1,0 +1,7 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false
+  },
+  "include": ["packages/**/*", "services/**/*", "workers/**/*", "scripts/**/*", "tests/**/*"]
+}
