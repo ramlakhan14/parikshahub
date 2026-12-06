@@ -41,15 +41,15 @@ Executed on a single local Node.js v22 process (`gateway` + Redis cache + `PGlit
 
 | Concurrency | Requests | Throughput | p50 | p95 | p99 | Errors |
 |---:|---:|---:|---:|---:|---:|---:|
-| 25 | 500 | **122 req/s** | 199.9 ms | 326.4 ms | 335.89 ms | 0 |
-| 100 | 1,000 | **89 req/s** | 979.79 ms | 1,966.29 ms | 2,099.34 ms | 0 |
-| 250 | 1,500 | **115 req/s** | 2,049.69 ms | 3,882.1 ms | 5,349.32 ms | 0 |
-| 500 | 2,000 | **110 req/s** | 3,618.71 ms | 12,529.21 ms | 14,377.75 ms | 63 |
+| 25 | 500 | **210 req/s** | 101.28 ms | 333.83 ms | 347.03 ms | 0 |
+| 100 | 1,000 | **170 req/s** | 570.86 ms | 745.36 ms | 1059.51 ms | 0 |
+| 250 | 1,500 | **171 req/s** | 1322.15 ms | 2541.46 ms | 3655.1 ms | 0 |
+| 500 | 2,000 | **161 req/s** | 2383.58 ms | 6700.35 ms | 10052.23 ms | 52 |
 
 ### What Breaks First & Why
-- **First bottleneck observed**: At **500 concurrent connections** on a single Node.js process + WASM `PGlite`, `p95` jumped to `12.5s` with `63` socket/timeout errors.
-- **Root cause**: On a result cache hit, `GET /api/read/results/:applicantId` still ran a `SELECT ... FROM candidate_results_readmodel JOIN result_revisions_readmodel` query to attach revision history. On single-threaded WASM `PGlite`, 500 concurrent SQL queries serialize and starve the Node event loop.
-- **Fix for production scale**: Cache the full candidate revision list JSON in Redis (`result:revisions:${applicantId}`), eliminate the DB query on cache hit, and scale `gateway` horizontally behind Nginx/ALB.
+- **First bottleneck observed**: At **500 concurrent connections** on a single local Node.js process (with `result:revisions:${applicantId}` cached in Redis), throughput reaches **161–210 req/s**, `p95` reaches `6.7s`, and `52` socket/connection errors occur.
+- **Root cause**: Single-process Express HTTP socket accept queue, JSON serialization, and JWT HMAC verification saturate one CPU core around ~250–500 concurrent connections on Windows.
+- **Mitigation for 20 lakh/hr result day**: Run 4–6 stateless `gateway` replicas behind Nginx/ALB (`~556 avg req/s`, `~2,200 peak req/s`) backed by Redis cluster, keeping read latency flat while `scanning-scoring` stays isolated.
 
 ---
 
