@@ -255,8 +255,9 @@ export async function startLocalPlatform(opts?: {
   };
 }
 
-// Run when invoked directly via `npm run start:local` or `tsx scripts/local-dev.ts`
-const isDirect = process.argv[1] && process.argv[1].replace(/\\/g, '/').endsWith('scripts/local-dev.ts');
+// Run when invoked directly via `npm run start:local`, `tsx scripts/local-dev.ts`, or `node dist/scripts/local-dev.js`
+const argv1 = (process.argv[1] || '').replace(/\\/g, '/');
+const isDirect = argv1.endsWith('scripts/local-dev.ts') || argv1.endsWith('scripts/local-dev.js');
 if (isDirect) {
   (async () => {
     const platform = await startLocalPlatform({ gatewayPort: Number(process.env.PORT || 3000), seed: true });

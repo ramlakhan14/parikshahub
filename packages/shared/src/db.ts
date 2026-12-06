@@ -3,7 +3,6 @@ import { PGlite } from '@electric-sql/pglite';
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres';
 import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import { mkdirSync } from 'fs';
-import { dirname } from 'path';
 
 export interface DbTx {
   query<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<{ rows: T[] }>;
@@ -19,6 +18,7 @@ export interface DbClient extends DbTx {
 }
 
 const pgliteInstances = new Map<string, PGlite>();
+let pgliteInitChain: Promise<void> = Promise.resolve();
 
 export async function createServiceDb(
   serviceName: string,
@@ -39,15 +39,25 @@ export async function createServiceDb(
         : `./data/pglite/${serviceName}`;
 
     if (dataPath !== 'memory://') {
-      mkdirSync(dirname(dataPath + '/dummy'), { recursive: true });
+      mkdirSync(dataPath, { recursive: true });
     }
 
     const cacheKey = `${serviceName}:${dataPath}`;
     let pgLite = pgliteInstances.get(cacheKey);
     if (!pgLite) {
-      pgLite = dataPath === 'memory://' ? new PGlite() : new PGlite(dataPath);
-      await pgLite.waitReady;
-      pgliteInstances.set(cacheKey, pgLite);
+      const prev = pgliteInitChain;
+      let release!: () => void;
+      pgliteInitChain = new Promise<void>((r) => {
+        release = r;
+      });
+      await prev;
+      try {
+        pgLite = dataPath === 'memory://' ? new PGlite() : new PGlite(dataPath);
+        await pgLite.waitReady;
+        pgliteInstances.set(cacheKey, pgLite);
+      } finally {
+        release();
+      }
     }
 
     const dbInstance = drizzlePglite(pgLite);
